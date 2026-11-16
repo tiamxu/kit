@@ -1,7 +1,11 @@
 package config
 
 import (
+	"fmt"
+	"net"
 	"os"
+	"strconv"
+	"strings"
 
 	kithttp "github.com/tiamxu/kit/http"
 	"github.com/tiamxu/kit/log"
@@ -31,5 +35,43 @@ func Load() (*Config, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, err
 	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
+}
+
+func (cfg *Config) Validate() error {
+	address := strings.TrimSpace(cfg.HttpSrv.Address)
+	if address == "" {
+		return fmt.Errorf("http_srv.address is required")
+	}
+	cfg.HttpSrv.Address = address
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("http_srv.address must be host:port")
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil || number < 0 || number > 65535 {
+		return fmt.Errorf("http_srv.address has an invalid port")
+	}
+	if cfg.HttpSrv.ReadTimeout < 0 || cfg.HttpSrv.WriteTimeout < 0 {
+		return fmt.Errorf("HTTP timeouts must not be negative")
+	}
+	if cfg.HttpSrv.BodyLimit < 0 || cfg.HttpSrv.MultipartMemory < 0 {
+		return fmt.Errorf("HTTP body and multipart limits must not be negative")
+	}
+	{{if .WithDB}}if strings.TrimSpace(cfg.DB.Driver) == "" || strings.TrimSpace(cfg.DB.Host) == "" || strings.TrimSpace(cfg.DB.Database) == "" {
+		return fmt.Errorf("db.driver, db.host and db.database are required")
+	}
+	if err := cfg.DB.Validate(); err != nil {
+		return fmt.Errorf("invalid db configuration: %w", err)
+	}
+	if cfg.DB.Port < 0 || cfg.DB.Port > 65535 {
+		return fmt.Errorf("db.port must be between 0 and 65535")
+	}
+	if cfg.DB.MaxIdleConns < 0 || cfg.DB.MaxOpenConns < 0 || cfg.DB.ConnMaxLifetime < 0 || cfg.DB.ConnMaxIdleTime < 0 || cfg.DB.ReadTimeout < 0 || cfg.DB.WriteTimeout < 0 {
+		return fmt.Errorf("DB pool sizes and timeouts must not be negative")
+	}
+	{{end}}return nil
 }

@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"go/format"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 	"text/template"
 )
 
-//go:embed templates/**
+//go:embed all:templates/api
 var templatesFS embed.FS
 
 type TemplateData struct {
@@ -60,7 +61,15 @@ func Generate(opts Options) error {
 		fmt.Println(filepath.Join(opts.Target, ".gogen", "manifest.json"))
 		return nil
 	}
+	opts.Target, err = canonicalTarget(opts.Target)
+	if err != nil {
+		return err
+	}
 	if err := ensureWritableTarget(opts.Target, opts.Force); err != nil {
+		return err
+	}
+
+	if err := preflightProjectFiles(opts.Target, files, opts.Force); err != nil {
 		return err
 	}
 
@@ -220,6 +229,12 @@ func writeProjectFile(target string, set TemplateSet, file ProjectFile, data Tem
 		}
 		content = buf.Bytes()
 	}
+	if filepath.Ext(file.TargetPath) == ".go" {
+		content, err = format.Source(content)
+		if err != nil {
+			return fmt.Errorf("format %s: %w", file.TargetPath, err)
+		}
+	}
 	return os.WriteFile(path, content, 0644)
 }
 
@@ -245,4 +260,78 @@ func writeManifest(target string, opts Options, files []ProjectFile) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0644)
+}
+
+func canonicalTarget(target string) (string, error) {
+	absolute, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	current := absolute
+	var missing []string
+	for {
+		if _, err := os.Lstat(current); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", fmt.Errorf("cannot resolve target %s", target)
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
+	resolved, err := filepath.EvalSymlinks(current)
+	if err != nil {
+		return "", err
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		resolved = filepath.Join(resolved, missing[i])
+	}
+	return resolved, nil
+}
+
+func preflightProjectFiles(target string, files []ProjectFile, force bool) error {
+	for _, file := range files {
+		if err := preflightOutputPath(target, file.TargetPath, force); err != nil {
+			return err
+		}
+	}
+	return preflightOutputPath(target, ".gogen/manifest.json", force)
+}
+
+func preflightOutputPath(target, relative string, force bool) error {
+	path := filepath.FromSlash(relative)
+	if !filepath.IsLocal(path) {
+		return fmt.Errorf("output path must stay inside target: %s", relative)
+	}
+	parts := strings.Split(filepath.Clean(path), string(filepath.Separator))
+	current := target
+	for i, part := range parts {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("output path must not contain symbolic links: %s", current)
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return fmt.Errorf("output parent is not a directory: %s", current)
+			}
+		} else {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("output path is not a regular file: %s", current)
+			}
+			if !force {
+				return fmt.Errorf("file already exists: %s", current)
+			}
+		}
+	}
+	return nil
 }

@@ -1,11 +1,20 @@
 package routes
 
 import (
-	"{{.Module}}/api"
 	"github.com/gin-gonic/gin"
+	"{{.Module}}/api"
+	"{{.Module}}/pkg/e"
 )
 
 func InitRoutes(r *gin.Engine) {
+	r.Use(api.ErrorMiddleware())
+	r.HandleMethodNotAllowed = true
+	r.NoRoute(func(c *gin.Context) {
+		api.ErrorCode(c, e.NotFound)
+	})
+	r.NoMethod(func(c *gin.Context) {
+		api.ErrorCode(c, e.MethodNotAllowed)
+	})
 	v1 := r.Group("/api/v1")
 	{
 		v1.GET("/health", func(c *gin.Context) {

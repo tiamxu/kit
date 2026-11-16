@@ -1,0 +1,10 @@
+/bin/
+/dist/
+/coverage.out
+*.test
+*.log
+/config/config-local.yaml
+/config/config-*.local.yaml
+.env
+.env.*
+!.env.example

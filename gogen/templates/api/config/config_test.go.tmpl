@@ -1,0 +1,46 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoad(t *testing.T) {
+	valid := "http_srv:\n  address: ':8080'\n  read_timeout: 5s\n  write_timeout: 10s\n"{{if .WithDB}} + "db:\n  driver: mysql\n  host: localhost\n  database: app\n"{{end}}
+	cases := []struct { name, data string; invalid bool }{
+		{"valid", valid, false},
+		{"empty", "", true},
+		{"empty object", "{}", true},
+		{"yaml", "http_srv: [", true},
+		{"address", "http_srv:\n  address: '  '\n", true},
+		{"read timeout", strings.Replace(valid, "read_timeout: 5s", "read_timeout: -1s", 1), true},
+		{"write timeout", strings.Replace(valid, "write_timeout: 10s", "write_timeout: -1s", 1), true},
+		{{if .WithDB}}{"db missing", "http_srv:\n  address: ':8080'\n", true},
+		{"db driver", strings.Replace(valid, "driver: mysql", "driver: unsupported", 1), true},
+		{"db port", valid + "  port: -1\n", true},
+		{"db pool", valid + "  max_open_conns: -1\n", true},{{end}}
+	}
+	for _, tc := range cases { t.Run(tc.name, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil { t.Fatal(err) }
+		t.Setenv("CONFIG_FILE", path)
+		cfg, err := Load()
+		if tc.invalid { if err == nil { t.Fatal("invalid config accepted") }; return }
+		if err != nil { t.Fatal(err) }
+		if cfg.HttpSrv.Address != ":8080" { t.Fatalf("address = %q", cfg.HttpSrv.Address) }
+	}) }
+	t.Run("missing file", func(t *testing.T) {
+		t.Setenv("CONFIG_FILE", filepath.Join(t.TempDir(), "missing.yaml"))
+		if _, err := Load(); err == nil { t.Fatal("missing config accepted") }
+	})
+	t.Run("no environment expansion", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(strings.Replace(valid, ":8080", "${LISTEN_ADDRESS}", 1)), 0600); err != nil { t.Fatal(err) }
+		t.Setenv("CONFIG_FILE", path)
+		t.Setenv("LISTEN_ADDRESS", ":9090")
+		cfg, err := Load()
+		if err == nil && cfg.HttpSrv.Address != "${LISTEN_ADDRESS}" { t.Fatal("YAML environment expanded") }
+	})
+}

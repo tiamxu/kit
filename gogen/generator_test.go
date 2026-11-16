@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,11 +45,11 @@ func TestGenerateCreatesGoAPIProject(t *testing.T) {
 	}
 
 	files := []string{
+		".gitignore",
 		"AGENTS.md",
 		"CLAUDE.md",
 		"README.md",
 		"doc/项目开发规范.md",
-		"doc/设计文档.md",
 		"doc/接口文档.md",
 		"api/common.go",
 		"config/config.go",
@@ -110,6 +112,9 @@ func TestGenerateCreatesGoAPIProject(t *testing.T) {
 	if manifest.Module != "github.com/tiamxu/demo-api" {
 		t.Fatalf("unexpected module %q", manifest.Module)
 	}
+	if !containsString(manifest.Files, ".gitignore") {
+		t.Fatal("manifest should contain hidden template .gitignore")
+	}
 	if !containsString(manifest.Files, "go.mod") {
 		t.Fatal("manifest should contain go.mod")
 	}
@@ -151,6 +156,22 @@ func TestGenerateCreatesGoAPIProject(t *testing.T) {
 	}
 	if !strings.Contains(string(withDBConfig), "db:") || strings.Contains(string(withDBConfig), "enabled:") {
 		t.Fatal("config.yaml should contain database config without enabled when --with-db")
+	}
+	for _, generatedTarget := range []string{target, withDBTarget} {
+		if _, err := os.Stat(filepath.Join(generatedTarget, "doc", "设计文档.md")); !os.IsNotExist(err) {
+			t.Fatalf("design documentation should not be generated: %s", generatedTarget)
+		}
+		data, err := os.ReadFile(filepath.Join(generatedTarget, ".gogen", "manifest.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var generatedManifest Manifest
+		if err := json.Unmarshal(data, &generatedManifest); err != nil {
+			t.Fatal(err)
+		}
+		if containsString(generatedManifest.Files, "doc/设计文档.md") {
+			t.Fatalf("manifest should not contain design documentation: %s", generatedTarget)
+		}
 	}
 }
 
@@ -273,4 +294,161 @@ func containsString(items []string, target string) bool {
 		}
 	}
 	return false
+}
+
+func TestGenerateRejectsInvalidModuleBeforeWriting(t *testing.T) {
+	for _, module := range []string{"example.com/demo\n", "example.com//demo", "example.com/demo/v1"} {
+		target := filepath.Join(t.TempDir(), "project")
+		err := Generate(Options{Type: "api", Name: "demo", Module: module, Target: target, SkipTidy: true, SkipTest: true})
+		if err == nil {
+			t.Fatalf("accepted module %q", module)
+		}
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("created output for invalid module %q", module)
+		}
+	}
+}
+
+func TestGeneratePreflightsSymlinksBeforeOverwriting(t *testing.T) {
+	for _, path := range []string{"api", "main.go", ".gogen", ".gogen/manifest.json"} {
+		t.Run(path, func(t *testing.T) {
+			target, outside := t.TempDir(), t.TempDir()
+			sentinel := filepath.Join(target, "AGENTS.md")
+			if err := os.WriteFile(sentinel, []byte("existing business file"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			victim := filepath.Join(outside, "victim")
+			if path == "api" || path == ".gogen" {
+				victim = outside
+			} else if err := os.WriteFile(victim, []byte("outside"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(target, filepath.FromSlash(path))
+			if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(victim, link); err != nil {
+				t.Fatal(err)
+			}
+			err := Generate(Options{Type: "api", Name: "demo", Module: "example.com/demo", Target: target, Force: true, SkipTidy: true, SkipTest: true})
+			if err == nil {
+				t.Fatal("accepted output symlink")
+			}
+			got, err := os.ReadFile(sentinel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != "existing business file" {
+				t.Fatal("overwrote earlier file before completing preflight")
+			}
+			if path != "api" && path != ".gogen" {
+				got, err := os.ReadFile(victim)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != "outside" {
+					t.Fatal("modified external file")
+				}
+			} else {
+				entries, err := os.ReadDir(outside)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(entries) != 0 {
+					t.Fatal("wrote outside target")
+				}
+			}
+		})
+	}
+}
+
+func TestGenerateForceAndFormattedGoFiles(t *testing.T) {
+	for _, withDB := range []bool{false, true} {
+		target := t.TempDir()
+		if err := os.WriteFile(filepath.Join(target, "main.go"), []byte("old"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Generate(Options{Type: "api", Name: "demo", Module: "example.com/demo/v2", Target: target, Force: true, WithDB: withDB, SkipTidy: true, SkipTest: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := filepath.WalkDir(target, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || filepath.Ext(path) != ".go" {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			formatted, err := format.Source(data)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(data, formatted) {
+				t.Errorf("unformatted Go file %s", path)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestGenerateCanonicalizesTargetParent(t *testing.T) {
+	root := t.TempDir()
+	actual := filepath.Join(root, "actual")
+	if err := os.Mkdir(actual, 0755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(actual, alias); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(alias, "new", "project")
+	if err := Generate(Options{Type: "api", Name: "demo", Module: "example.com/demo", Target: target, SkipTidy: true, SkipTest: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(actual, "new", "project", "main.go")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGenerateRejectsDanglingAndInternalOutputSymlinks(t *testing.T) {
+	for _, kind := range []string{"dangling", "internal"} {
+		t.Run(kind, func(t *testing.T) {
+			target := t.TempDir()
+			destination := filepath.Join(target, "destination")
+			if kind == "internal" {
+				if err := os.WriteFile(destination, []byte("keep"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(destination, filepath.Join(target, "main.go")); err != nil {
+				t.Fatal(err)
+			}
+			if err := Generate(Options{Type: "api", Name: "demo", Module: "example.com/demo", Target: target, Force: true, SkipTidy: true, SkipTest: true}); err == nil {
+				t.Fatal("accepted output symlink")
+			}
+			if _, err := os.Stat(filepath.Join(target, "go.mod")); !os.IsNotExist(err) {
+				t.Fatal("wrote before preflight completed")
+			}
+		})
+	}
+}
+
+func TestWriteProjectFileRejectsInvalidGoWithoutWriting(t *testing.T) {
+	target := t.TempDir()
+	set, err := templateSet("api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := ProjectFile{SourcePath: "README.md.tmpl", TargetPath: "invalid.go", Render: true}
+	if err := writeProjectFile(target, set, file, TemplateData{ProjectName: "demo", Module: "example.com/demo"}, false); err == nil {
+		t.Fatal("accepted invalid Go")
+	}
+	if _, err := os.Stat(filepath.Join(target, "invalid.go")); !os.IsNotExist(err) {
+		t.Fatal("wrote invalid Go")
+	}
 }

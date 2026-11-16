@@ -6,8 +6,19 @@ import (
 	"strings"
 	"testing"
 
+	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
+
+func TestParseLevelTraceUsesDebugLevel(t *testing.T) {
+	level, err := parseLevel("trace")
+	if err != nil {
+		t.Fatalf("parseLevel returned error: %v", err)
+	}
+	if level != zap.DebugLevel {
+		t.Fatalf("parseLevel(trace) = %v, want %v", level, zap.DebugLevel)
+	}
+}
 
 func TestLoggerBundleInfoRecordJSONOmitsMessage(t *testing.T) {
 	var output bytes.Buffer

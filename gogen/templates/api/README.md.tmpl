@@ -8,35 +8,47 @@
 
 ## 启动
 
+默认读取 `config/config.yaml`，HTTP 监听 `:8080`；YAML 不自动展开环境变量。
+{{if .WithDB}}
+启动前配置可用的 `db` 连接，通过 `repo.Init → kit/sql.Connect` 初始化；连接失败时不会启动 HTTP 服务，退出时关闭连接池。
+
+业务建表使用 `sql/001_init.sql` 初始化基线；已有环境按顺序执行 `sql/upgrades/` 中未执行的增量 SQL。服务启动不自动建表，模板不预置业务表。
+{{else}}
+默认不生成数据库配置和初始化代码，可直接启动 HTTP 服务。已有项目需要数据库时，按开发规范补充连接初始化和配置；新项目可在生成时传入 `--with-db`。
+{{end}}
+启动时校验监听地址、超时及数据库配置。
+
 ```bash
 go mod tidy
 go run .
 ```
 
-如需指定配置文件：
+如需使用其他配置，先准备对应文件，再指定路径：
 
 ```bash
 CONFIG_FILE=config/config-prod.yaml go run .
 ```
-{{if .WithDB}}
-当前项目生成时已启用数据库能力，`config/config.yaml` 包含 `db` 配置，启动时会初始化数据库连接。
-{{else}}
-默认不生成数据库配置和初始化代码，应用可先启动 HTTP 服务和健康检查。需要数据库时，请重新生成项目并传入 `--with-db`，或按项目规范手动补充 `repo.Init` 和 `db` 配置。
-{{end}}
 
-## 目录
+存活检查：`GET /api/v1/health`，默认地址 `http://localhost:8080`。
 
-```text
-api/       接口处理
-config/    配置加载
-{{if .WithDB}}repo/      数据访问
-{{end}}routes/    路由定义
-pkg/e/     错误码
-doc/       项目文档
+## 项目结构
+
+`main.go` 装配配置、日志及 HTTP Server，收到 SIGINT/SIGTERM 后优雅关闭，超时 10 秒。`routes/` 注册路由，`api/` 封装响应，`pkg/e/` 维护错误码。{{if .WithDB}}`repo/` 提供数据库连接初始化。{{end}}
+
+业务模块尚未实现，`service/`、`model/`、`types/` 等按需创建，遵循开发规范的分层与数据归属规则。
+
+## 验证
+
+```bash
+go test ./...
+go vet ./...
+git diff --check
 ```
+
+修改 Go 文件后执行 `gofmt`；完整验证范围见开发规范“测试”。
 
 ## 文档
 
-- 开发规范：`doc/项目开发规范.md`
-- 设计文档：`doc/设计文档.md`
-- 接口文档：`doc/接口文档.md`
+- [AGENTS.md](AGENTS.md)：执行流程和授权边界。
+- [开发规范](doc/项目开发规范.md)：目录、分层、测试和文档细则。
+- [接口文档](doc/接口文档.md)：对外接口契约。

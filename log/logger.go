@@ -210,9 +210,9 @@ func buildFileWriteSyncer(cfg *Config) (zapcore.WriteSyncer, error) {
 
 func parseLevel(level string) (zapcore.Level, error) {
 	switch strings.ToLower(level) {
-	case "debug", "debug1":
+	case "debug", "debug1", "trace":
 		return zap.DebugLevel, nil
-	case "info", "info1", "notice", "trace":
+	case "info", "info1", "notice":
 		return zap.InfoLevel, nil
 	case "warn", "warning", "warn1":
 		return zap.WarnLevel, nil

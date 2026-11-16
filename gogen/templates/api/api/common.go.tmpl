@@ -3,14 +3,16 @@ package api
 import (
 	"net/http"
 
-	"{{.Module}}/pkg/e"
 	"github.com/gin-gonic/gin"
+	"github.com/tiamxu/kit/log"
+	"{{.Module}}/pkg/e"
 )
 
 type Response struct {
-	Code    int         `json:"code"`
-	Message string      `json:"message"`
-	Data    interface{} `json:"data"`
+	Code      int         `json:"code"`
+	Message   string      `json:"message"`
+	Data      interface{} `json:"data"`
+	RequestID string      `json:"request_id,omitempty"`
 }
 
 func Success(c *gin.Context, data interface{}) {
@@ -21,10 +23,67 @@ func Success(c *gin.Context, data interface{}) {
 	})
 }
 
+// Error 的 message 仅用于可公开的业务提示，不应传入原始错误。
 func Error(c *gin.Context, code int, message string) {
-	c.JSON(http.StatusOK, Response{
-		Code:    code,
-		Message: message,
-		Data:    nil,
+	if c.Writer.Written() {
+		return
+	}
+	c.JSON(HTTPStatusForCode(code), Response{
+		Code:      code,
+		Message:   message,
+		Data:      nil,
+		RequestID: c.GetString("request_id"),
 	})
+}
+
+func ErrorCode(c *gin.Context, code int) {
+	Error(c, code, e.Message(code))
+}
+
+func HTTPStatusForCode(code int) int {
+	switch code {
+	case e.Success:
+		return http.StatusOK
+	case e.InvalidParam:
+		return http.StatusBadRequest
+	case e.Unauthorized:
+		return http.StatusUnauthorized
+	case e.Forbidden:
+		return http.StatusForbidden
+	case e.NotFound:
+		return http.StatusNotFound
+	case e.MethodNotAllowed:
+		return http.StatusMethodNotAllowed
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// ErrorMiddleware 在 kit 中间件内层消费错误，避免外层错误处理重复响应或记录原始错误。
+func ErrorMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			if recover() != nil {
+				c.Errors = nil
+				c.Abort()
+				log.Errorf("request panic recovered: request_id=%s", c.GetString("request_id"))
+				ErrorCode(c, e.ServerError)
+			}
+		}()
+		c.Next()
+		if len(c.Errors) == 0 {
+			return
+		}
+		code := e.ServerError
+		for _, err := range c.Errors {
+			if err.IsType(gin.ErrorTypeBind) {
+				code = e.InvalidParam
+				break
+			}
+		}
+		c.Errors = nil
+		c.Abort()
+		log.Errorf("request failed: request_id=%s code=%d", c.GetString("request_id"), code)
+		ErrorCode(c, code)
+	}
 }

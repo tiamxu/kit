@@ -41,6 +41,10 @@ func ParseArgs(args []string) (Options, error) {
 		return Options{}, err
 	}
 
+	if fs.NArg() != 0 {
+		return Options{}, fmt.Errorf("unexpected positional arguments: %q", fs.Args())
+	}
+
 	if err := ValidateOptions(opts); err != nil {
 		return Options{}, err
 	}

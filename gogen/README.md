@@ -61,7 +61,7 @@ go run ./gogen new api --name demo-api --module github.com/tiamxu/demo-api --tar
 | 参数 | 必填 | 说明 |
 |---|---|---|
 | `--dry-run` | 否 | 仅打印将生成的文件路径和 `.gogen/manifest.json`，不写入文件 |
-| `--force` | 否 | 允许覆盖非空目标目录中的同名文件 |
+| `--force` | 否 | 允许覆盖非空目标目录中的同名文件，仍拒绝生成路径中的符号链接 |
 | `--skip-tidy` | 否 | 跳过生成后的 `go mod tidy` |
 | `--skip-test` | 否 | 跳过生成后的 `go test ./...` |
 | `--local-kit-replace` | 否 | 在生成项目的 `go.mod` 中写入本地 kit 仓库 `replace`，用于本地联调；找不到本地 kit 仓库时会报错 |
@@ -78,10 +78,11 @@ pkg/e/               错误码
 doc/                 项目文档
 repo/                数据库初始化入口，仅 `--with-db` 时生成
 AGENTS.md            工程执行规范
-CLAUDE.md            Claude Code 执行规范
+CLAUDE.md            Claude Code 规范入口
 README.md            生成项目说明
 go.mod               Go module 文件
 main.go              应用入口
+.gitignore           构建产物及本地配置忽略规则
 ```
 
 ## 模板规则
@@ -90,9 +91,14 @@ main.go              应用入口
 
 - `.tmpl` 文件会使用 Go `text/template` 渲染，并在生成时去掉 `.tmpl` 后缀。
 - 普通文件会按原内容直接复制。
+- Go 文件生成后自动格式化；kit 使用模板中固定的版本，本地联调可显式指定 `--local-kit-replace`。
 - 当前模板变量包括 `ProjectName`、`Module`、`KitReplace`、`WithDB`。
 - 默认健康检查接口使用 `api.Success` 统一响应，响应消息来自 `pkg/e`。
 - 默认不生成数据库配置和 `repo.Init` 初始化代码；传入 `--with-db` 时才生成。
+
+生成项目的规范分工：`AGENTS.md` 维护执行、授权、文档简洁及 Git 要求（验证通过后默认自动提交，推送另行授权）；开发规范维护技术细则；`CLAUDE.md` 只引用规范入口。
+
+README 维护运行方式、结构和文档导航，接口文档维护对外契约；不默认生成设计文档，复杂设计按需补充。模板不携带业务规则、本机路径或专属测试脚本。
 
 ## 生成清单
 
@@ -121,6 +127,12 @@ db:
   host: 127.0.0.1
   port: 3306
 ```
+
+连接初始化沿用 `repo.Init → kit/sql.Connect`，启动前校验配置，退出时关闭连接池。业务建表采用初始化基线和增量 SQL，服务启动不自动建表，模板不预置业务表。
+
+## 验证生成器
+
+`go test ./gogen` 覆盖生成器回归，并实际生成默认及带数据库项目，执行依赖整理、编译、模板测试和 `go vet`；`go test -short ./gogen` 跳过真实项目构建。生成项目自带配置校验和 HTTP 响应测试，不依赖真实数据库。
 
 ## 安全边界
 
