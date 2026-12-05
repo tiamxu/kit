@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	// 注册常用驱动
 	_ "github.com/ClickHouse/clickhouse-go/v2"
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq"
 )
 
@@ -59,21 +60,25 @@ func (cfg *Config) Source() (string, error) {
 }
 
 func (cfg *Config) mysqlSource() string {
-	pwd := cfg.Password
-	if pwd != "" {
-		pwd = ":" + url.QueryEscape(pwd)
-	}
 	username := cfg.Username
 	if username == "" {
 		username = "root"
 	}
-	username = url.QueryEscape(username)
 	port := cfg.Port
 	if port == 0 {
 		port = 3306
 	}
-	return fmt.Sprintf("%s%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=Local&interpolateParams=true",
-		username, pwd, cfg.Host, port, cfg.Database)
+	driverConfig := mysql.NewConfig()
+	driverConfig.User = username
+	driverConfig.Passwd = cfg.Password
+	driverConfig.Net = "tcp"
+	driverConfig.Addr = fmt.Sprintf("%s:%d", cfg.Host, port)
+	driverConfig.DBName = cfg.Database
+	driverConfig.ParseTime = true
+	driverConfig.Loc = time.Local
+	driverConfig.InterpolateParams = true
+	driverConfig.Params = map[string]string{"charset": "utf8mb4"}
+	return driverConfig.FormatDSN()
 }
 
 func (cfg *Config) postgresSource() string {

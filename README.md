@@ -5,7 +5,7 @@
 - Kafka Producer 使用 `Config.Topic` 作为默认主题；调用 `SendMessageCtx` 时传入空 topic 会使用默认主题。
 - Kafka 发送重试等待、Redis 分布式锁重试等待会响应 `context.Context` 取消。
 - HTTP `NewServer` 只创建服务实例；注册路由后需要调用 `Start` 启动监听。
-- MySQL DSN 会转义用户名和密码中的特殊字符。
+- MySQL DSN 使用驱动官方构造器，用户名和密码按原值传入，不做 URL 编码。
 - ClickHouse DSN 会使用 URL query 编码，并在配置了密码时包含 `password` 参数。
 - `gogen new api` 默认不写入本地 `replace`，需要本地联调 kit 时显式传入 `--local-kit-replace`；找不到本地 kit 仓库时会报错；生成项目默认只生成 `config/config.yaml`，且不包含数据库配置和初始化代码；需要数据库时显式传入 `--with-db`；健康检查不依赖本地数据库并使用统一响应结构。
 
