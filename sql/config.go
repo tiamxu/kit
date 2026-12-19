@@ -49,6 +49,9 @@ func (cfg *Config) Validate() error {
 func (cfg *Config) Source() (string, error) {
 	switch strings.ToLower(cfg.Driver) {
 	case "mysql":
+		if cfg.ReadTimeout < 0 || cfg.WriteTimeout < 0 {
+			return "", fmt.Errorf("sql: mysql read_timeout and write_timeout must be non-negative")
+		}
 		return cfg.mysqlSource(), nil
 	case "postgres":
 		return cfg.postgresSource(), nil
@@ -77,6 +80,8 @@ func (cfg *Config) mysqlSource() string {
 	driverConfig.ParseTime = true
 	driverConfig.Loc = time.Local
 	driverConfig.InterpolateParams = true
+	driverConfig.ReadTimeout = time.Duration(cfg.ReadTimeout) * time.Second
+	driverConfig.WriteTimeout = time.Duration(cfg.WriteTimeout) * time.Second
 	driverConfig.Params = map[string]string{"charset": "utf8mb4"}
 	return driverConfig.FormatDSN()
 }

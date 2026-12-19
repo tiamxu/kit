@@ -449,6 +449,10 @@ INFO 访问日志只记录请求摘要，不包含错误详情。通过 `ErrorHa
 | MaxOpenConns | int | 10 | 最大打开连接 |
 | ConnMaxLifetime | int | 300 | 连接生命周期（秒） |
 | ConnMaxIdleTime | int | 60 | 空闲回收时间（秒） |
+| ReadTimeout | int | MySQL：0；ClickHouse：10 | 读取超时（秒） |
+| WriteTimeout | int | MySQL：0；ClickHouse：10 | 写入超时（秒） |
+
+MySQL 的读写超时必须为非负整数，`0` 表示不设置对应的驱动 I/O 超时；这两个字段不限制连接池排队，也不代表整条 SQL 或请求的总时限。需要取消或限制整体操作时，应传递带截止时间的 Context 并使用 `GetContext`、`SelectContext`、`ExecContext` 等方法。PostgreSQL 不使用这两个配置字段。
 
 ### Kafka 配置
 
